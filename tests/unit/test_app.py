@@ -1,4 +1,4 @@
-"""Tests for the voice loop app."""
+from typing import Any
 
 import pytest
 
@@ -7,6 +7,7 @@ from atlas.audio.fake import FakeAudioSource
 from atlas.composer import ResponseComposer
 from atlas.nlu.rules import RulesRouter
 from atlas.stt.fake import FakeSpeechToText
+from atlas.telemetry import FakeTelemetrySink
 from atlas.tools.registry import ToolRegistry
 from atlas.tts.fake import FakeTextToSpeech
 
@@ -31,7 +32,7 @@ def registry() -> ToolRegistry:
     # Use a dummy handler
     from atlas.contracts import ToolResult
 
-    def dummy(args):
+    def dummy(args: dict[str, Any]) -> ToolResult:
         return ToolResult(ok=True, say="Mock opening")
 
     reg = ToolRegistry()
@@ -44,19 +45,28 @@ def composer() -> ResponseComposer:
     return ResponseComposer(FakeTextToSpeech())
 
 
-from atlas.telemetry import FakeTelemetrySink
-
 @pytest.fixture
 def telemetry() -> FakeTelemetrySink:
     return FakeTelemetrySink()
 
+
 @pytest.fixture
-def app(source, stt, router, registry, composer, telemetry) -> AtlasApp:
+def app(
+    source: FakeAudioSource,
+    stt: FakeSpeechToText,
+    router: RulesRouter,
+    registry: ToolRegistry,
+    composer: ResponseComposer,
+    telemetry: FakeTelemetrySink,
+) -> AtlasApp:
     return AtlasApp(source, stt, router, registry, composer, telemetry)
 
 
 def test_app_empty_audio_yields_no_action(
-    app: AtlasApp, source: FakeAudioSource, stt: FakeSpeechToText, capsys: pytest.CaptureFixture
+    app: AtlasApp,
+    source: FakeAudioSource,
+    stt: FakeSpeechToText,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     source.set_next_audio(b"")
 
@@ -71,7 +81,10 @@ def test_app_empty_audio_yields_no_action(
 
 
 def test_app_stt_empty_yields_no_action(
-    app: AtlasApp, source: FakeAudioSource, stt: FakeSpeechToText, capsys: pytest.CaptureFixture
+    app: AtlasApp,
+    source: FakeAudioSource,
+    stt: FakeSpeechToText,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     source.set_next_audio(b"dummy audio")
     stt.set_next_result("")
@@ -82,7 +95,10 @@ def test_app_stt_empty_yields_no_action(
 
 
 def test_app_quit_command(
-    app: AtlasApp, source: FakeAudioSource, stt: FakeSpeechToText, capsys: pytest.CaptureFixture
+    app: AtlasApp,
+    source: FakeAudioSource,
+    stt: FakeSpeechToText,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     source.set_next_audio(b"dummy audio")
     stt.set_next_result("quit")
@@ -94,7 +110,10 @@ def test_app_quit_command(
 
 
 def test_app_valid_command(
-    app: AtlasApp, source: FakeAudioSource, stt: FakeSpeechToText, capsys: pytest.CaptureFixture
+    app: AtlasApp,
+    source: FakeAudioSource,
+    stt: FakeSpeechToText,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     source.set_next_audio(b"dummy audio")
     stt.set_next_result("open notepad")

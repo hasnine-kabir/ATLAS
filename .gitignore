@@ -25,6 +25,7 @@ htmlcov/
 .hypothesis/
 .mutmut-cache/
 cosmic-ray.sqlite
+*.sqlite
 cosmic-ray.json
 
 # Tool caches

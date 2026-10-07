@@ -47,7 +47,7 @@ class AtlasApp:
         t0 = time.perf_counter()
         audio_bytes = self._source.record_until_released(sample_rate=16000)
         audio_ms = (time.perf_counter() - t0) * 1000.0
-        
+
         if not audio_bytes:
             return True
 
@@ -66,7 +66,7 @@ class AtlasApp:
             return True
 
         print(f"\nUser: {transcript} (stt: {stt_ms:.2f}ms)")
-        
+
         # Check hardcoded exit command
         if transcript.lower().strip() in ("exit", "quit"):
             print("Goodbye.")
@@ -81,7 +81,9 @@ class AtlasApp:
             logger.info("Unrecognized command: %s", transcript)
             msg = "I'm not sure what you mean."
             print(f"ATLAS: {msg}")
-            self._emit_telemetry(audio_ms, stt_ms, nlu_ms, 0.0, 0.0, t_start_total, len(transcript), "unknown")
+            self._emit_telemetry(
+                audio_ms, stt_ms, nlu_ms, 0.0, 0.0, t_start_total, len(transcript), "unknown"
+            )
             return True
 
         # 4. Execute
@@ -96,7 +98,9 @@ class AtlasApp:
         self._composer.handle_result(result)
         tts_ms = (time.perf_counter() - t0) * 1000.0
 
-        self._emit_telemetry(audio_ms, stt_ms, nlu_ms, tool_ms, tts_ms, t_start_total, len(transcript), intent.tool)
+        self._emit_telemetry(
+            audio_ms, stt_ms, nlu_ms, tool_ms, tts_ms, t_start_total, len(transcript), intent.tool
+        )
         return True
 
     def _emit_telemetry(

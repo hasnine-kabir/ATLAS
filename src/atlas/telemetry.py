@@ -52,7 +52,7 @@ class JSONTelemetrySink:
             "transcript_length": metrics.transcript_length,
             "intent": metrics.intent,
         }
-        
+
         # Also log at INFO level so we can see it in standard output
         logger.info("Telemetry: %s", json.dumps(data))
 

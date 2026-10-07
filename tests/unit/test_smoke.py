@@ -11,11 +11,14 @@ def test_version_string_defined() -> None:
     assert __version__ == "0.1.0"
 
 
-def test_parser_has_version_flag() -> None:
-    """Verify CLI parser exposes the --version flag."""
+def test_parser_has_flags() -> None:
+    """Verify CLI parser exposes the expected flags."""
     parser = build_parser()
     actions = [action.dest for action in parser._actions]
     assert "version" in actions
+    assert "repl" in actions
+    assert "voice" in actions
+    assert "hands_free" in actions
 
 
 def test_main_version_flag_exits_cleanly(capsys: pytest.CaptureFixture[str]) -> None:

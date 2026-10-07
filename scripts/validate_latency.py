@@ -61,7 +61,7 @@ def main() -> int:
 
     if failed:
         return 1
-        
+
     print("✅ All latencies within budget.")
     return 0
 
