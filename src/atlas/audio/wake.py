@@ -79,7 +79,7 @@ class KeywordWakeDetector:
         """Transcribe audio and check if the keyword is present."""
         if not audio:
             return False
-        transcript = self._stt.transcribe(audio).lower()
+        transcript = self._stt.transcribe(audio, sample_rate=16000).lower()
         return self._keyword in transcript
 
     def process_frame(self, frame: bytes) -> bool:

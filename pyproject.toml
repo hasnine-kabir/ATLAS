@@ -50,6 +50,8 @@ windows = [
     "send2trash>=1.8.0",
     "rapidfuzz>=3.9.0",
     "keyboard>=0.13.5",
+    "pycaw==20260927",
+    "screen-brightness-control==0.27.2",
 ]
 
 [project.scripts]
@@ -110,6 +112,12 @@ module = [
     "cosmic_ray.*",
     "piper.*",
     "keyboard.*",
+    "win32api",
+    "win32con",
+    "win32security",
+    "pycaw.*",
+    "screen_brightness_control.*",
+    "comtypes.*",
 ]
 ignore_missing_imports = true
 

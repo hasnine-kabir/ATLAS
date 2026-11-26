@@ -13,6 +13,10 @@ class FakeAudioSource:
         """Set the audio bytes to return on next capture."""
         self._next_audio = audio
 
-    def record_until_released(self, sample_rate: int = 16000) -> bytes:
+    def record_until_released(
+        self,
+        sample_rate: int = 16000,
+        timeout_s: float | None = None,
+    ) -> bytes:
         """Return the mocked audio bytes."""
         return self._next_audio

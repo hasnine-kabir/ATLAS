@@ -27,6 +27,7 @@ htmlcov/
 cosmic-ray.sqlite
 *.sqlite
 cosmic-ray.json
+.mutation/
 
 # Tool caches
 .ruff_cache/

@@ -40,7 +40,7 @@ class FasterWhisperSTT:
             initial_prompt = ", ".join(vocabulary_hint)
 
         logger.debug("Transcribing %d bytes of audio...", len(audio_data))
-        segments, info = self._model.transcribe(
+        segments, _ = self._model.transcribe(
             audio_np,
             beam_size=1,  # Fast greedy decoding
             language="en",
@@ -49,5 +49,5 @@ class FasterWhisperSTT:
         )
 
         text = " ".join(segment.text for segment in segments).strip()
-        logger.debug("Transcript: '%s' (no_speech_prob: %.2f)", text, info.no_speech_prob)
+        logger.debug("Transcript: '%s'", text)
         return text

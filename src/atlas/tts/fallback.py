@@ -29,3 +29,4 @@ class FallbackTTS:
                 self._fallback.speak(text)
             except Exception as fallback_exc:
                 logger.error("Fallback TTS also failed: %s", fallback_exc)
+                raise

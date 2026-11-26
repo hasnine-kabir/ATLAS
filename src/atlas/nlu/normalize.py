@@ -22,7 +22,7 @@ _FILLER_PHRASES: list[str] = [
 ]
 
 
-def normalize_text(text: str) -> str:
+def normalize_text(text: str, *, preserve_numbers: bool = False) -> str:
     """Normalize user input for intent matching.
 
     Steps:
@@ -35,7 +35,12 @@ def normalize_text(text: str) -> str:
     Returns an empty string when nothing meaningful remains.
     """
     result = text.lower()
-    result = re.sub(r"[^\w\s]", "", result)
+    if preserve_numbers:
+        # Preserve numeric punctuation so unsupported forms are rejected by the
+        # parser rather than silently changed (e.g. '1/2' must not become 12).
+        result = re.sub(r"(?<![0-9]),(?![0-9])", " ", result)
+    else:
+        result = re.sub(r"[^\w\s]", "", result)
     result = re.sub(r"\s+", " ", result).strip()
 
     for filler in _FILLER_PHRASES:

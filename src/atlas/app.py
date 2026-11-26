@@ -7,7 +7,10 @@ import time
 
 from atlas.audio.base import AudioSource
 from atlas.composer import ResponseComposer
+from atlas.contracts import ToolResult
 from atlas.nlu.rules import RulesRouter
+from atlas.safety.confirm import SafetyGate
+from atlas.safety.execution import CommandExecutor
 from atlas.stt.base import SpeechToText
 from atlas.telemetry import PerformanceMetrics, TelemetrySink
 from atlas.tools.registry import ToolRegistry
@@ -27,11 +30,12 @@ class AtlasApp:
         composer: ResponseComposer,
         telemetry: TelemetrySink,
         vocabulary_hint: list[str] | None = None,
+        safety_gate: SafetyGate | None = None,
     ) -> None:
         self._source = audio_source
         self._stt = stt
         self._router = router
-        self._registry = registry
+        self._executor = CommandExecutor(registry, safety_gate)
         self._composer = composer
         self._telemetry = telemetry
         self._vocabulary = vocabulary_hint or []
@@ -43,12 +47,26 @@ class AtlasApp:
         """
         t_start_total = time.perf_counter()
 
+        expired = self._executor.expire_pending()
+        if expired is not None:
+            self._speak(expired)
+            return True
+
         # 1. Capture audio
         t0 = time.perf_counter()
-        audio_bytes = self._source.record_until_released(sample_rate=16000)
+        if self._executor.has_pending_confirmation:
+            audio_bytes = self._source.record_until_released(
+                sample_rate=16000,
+                timeout_s=self._executor.remaining_s,
+            )
+        else:
+            audio_bytes = self._source.record_until_released(sample_rate=16000)
         audio_ms = (time.perf_counter() - t0) * 1000.0
 
         if not audio_bytes:
+            expired = self._executor.expire_pending()
+            if expired is not None:
+                self._speak(expired)
             return True
 
         # 2. Transcribe
@@ -59,6 +77,11 @@ class AtlasApp:
             vocabulary_hint=self._vocabulary,
         )
         stt_ms = (time.perf_counter() - t0) * 1000.0
+
+        if self._executor.has_pending_confirmation:
+            result = self._executor.confirm(transcript)
+            self._speak(result)
+            return True
 
         if not transcript:
             logger.info("Empty transcript. No action.")
@@ -88,7 +111,7 @@ class AtlasApp:
 
         # 4. Execute
         t0 = time.perf_counter()
-        result = self._registry.execute(intent)
+        result = self._executor.submit(intent, transcript)
         tool_ms = (time.perf_counter() - t0) * 1000.0
 
         print(f"ATLAS: {result.say}")
@@ -96,12 +119,17 @@ class AtlasApp:
         # 5. Speak
         t0 = time.perf_counter()
         self._composer.handle_result(result)
+        self._executor.start_confirmation_window()
         tts_ms = (time.perf_counter() - t0) * 1000.0
 
         self._emit_telemetry(
             audio_ms, stt_ms, nlu_ms, tool_ms, tts_ms, t_start_total, len(transcript), intent.tool
         )
         return True
+
+    def _speak(self, result: ToolResult) -> None:
+        print(f"ATLAS: {result.say}")
+        self._composer.handle_result(result)
 
     def _emit_telemetry(
         self,
@@ -135,7 +163,9 @@ class AtlasApp:
             try:
                 running = self.run_once()
             except KeyboardInterrupt:
+                self._executor.cancel_pending()
                 print("\nGoodbye.")
                 break
             except Exception as exc:
+                self._executor.cancel_pending()
                 logger.exception("Error in voice loop: %s", exc)

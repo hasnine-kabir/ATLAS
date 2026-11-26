@@ -11,11 +11,15 @@ from typing import Any
 
 from atlas.nlu.contracts import Intent
 from atlas.nlu.normalize import normalize_text
+from atlas.nlu.system import route_system
 
 # ---------------------------------------------------------------------------
 # Rule patterns — each is tried in order; first match wins.
 # ---------------------------------------------------------------------------
 _OPEN_PATTERN = re.compile(r"^(?:open|launch|start)\s+(.+)$")
+_SLEEP_PATTERN = re.compile(
+    r"^(?:put\s+(?:the\s+)?(?:pc|computer)\s+to\s+sleep|sleep(?:\s+the\s+pc)?|go\s+to\s+sleep)(?:\s+confirm)?$"
+)
 
 
 class RulesRouter:
@@ -31,9 +35,20 @@ class RulesRouter:
 
     def route(self, utterance: str) -> Intent | None:
         """Route an utterance to an ``Intent``, or ``None`` if no rule matches."""
+        system_intent = route_system(utterance)
+        if system_intent is not None:
+            return system_intent
         normalized = normalize_text(utterance)
         if not normalized:
             return None
+
+        if _SLEEP_PATTERN.match(normalized):
+            return Intent(
+                tool="sleep_pc",
+                args={},
+                source="rule",
+                confidence=1.0,
+            )
 
         match = _OPEN_PATTERN.match(normalized)
         if match:

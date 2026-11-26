@@ -45,6 +45,25 @@ def test_alias_resolution(router: RulesRouter) -> None:
     assert intent.args.get("target") == "chrome.exe"
 
 
+@pytest.mark.parametrize(
+    "utterance",
+    [
+        "put the pc to sleep",
+        "put computer to sleep",
+        "sleep the pc",
+        "go to sleep",
+        "sleep",
+    ],
+)
+def test_sleep_pc_variants_resolve_to_sleep_pc(router: RulesRouter, utterance: str) -> None:
+    """Verify natural sleep variants resolve to sleep_pc."""
+    intent = router.route(utterance)
+    assert intent is not None
+    assert intent.tool == "sleep_pc"
+    assert intent.source == "rule"
+    assert intent.confidence == 1.0
+
+
 def test_unknown_command_returns_none(router: RulesRouter) -> None:
     """Non-matching commands return None to allow LLM fallback."""
     assert router.route("why is the sky blue") is None

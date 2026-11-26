@@ -51,17 +51,17 @@ def test_fallback_uses_secondary_when_primary_fails(
     assert "Primary TTS failed" in caplog.text
 
 
-def test_fallback_swallows_secondary_failure(
+def test_fallback_reports_secondary_failure_to_caller(
     fallback_tts: FallbackTTS,
     primary: FakeTextToSpeech,
     secondary: FakeTextToSpeech,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """It logs an error but does not crash if both engines fail."""
+    """A caller must know that a confirmation prompt was not delivered."""
     primary.set_fail(True)
     secondary.set_fail(True)
 
-    with caplog.at_level(logging.ERROR):
+    with caplog.at_level(logging.ERROR), pytest.raises(RuntimeError):
         fallback_tts.speak("Hello")
 
     assert primary.spoken == []

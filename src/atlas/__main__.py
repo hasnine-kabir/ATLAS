@@ -1,175 +1,88 @@
 """CLI entry point for ATLAS: py -3.11 -m atlas."""
 
+from __future__ import annotations
+
 import argparse
+import logging
 import sys
+from contextlib import suppress
+from pathlib import Path
 
 from atlas import __version__
+from atlas.config import load_app_aliases, load_config
+from atlas.nlu.rules import RulesRouter
+from atlas.os_adapter.windows import WindowsOSAdapter
+from atlas.runtime import build_command_runtime, build_composer
 
 
 def build_parser() -> argparse.ArgumentParser:
-    """Build the argument parser for the ATLAS CLI."""
     parser = argparse.ArgumentParser(
-        prog="atlas",
-        description="ATLAS — JARVIS-style Voice Assistant for Windows 11",
+        prog="atlas", description="ATLAS — Voice Assistant for Windows 11"
     )
-    parser.add_argument(
-        "-v",
-        "--version",
-        action="version",
-        version=f"atlas {__version__}",
-        help="Show ATLAS version and exit.",
-    )
-    parser.add_argument(
-        "--repl",
-        action="store_true",
-        default=False,
-        help="Start an interactive text REPL (Slice 1).",
-    )
-    parser.add_argument(
-        "--voice",
-        action="store_true",
-        default=False,
-        help="Start the push-to-talk voice loop (Slice 3).",
-    )
-    parser.add_argument(
-        "--hands-free",
-        action="store_true",
-        default=False,
-        help="Start the continuous hands-free voice loop (Slice 4).",
-    )
+    parser.add_argument("-v", "--version", action="version", version=f"atlas {__version__}")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--repl", action="store_true", help="Start an interactive text session.")
+    modes.add_argument("--voice", action="store_true", help="Start push-to-talk voice input.")
+    modes.add_argument("--hands-free", action="store_true", help="Listen for 'Atlas' hands-free.")
     return parser
 
 
 def _run_repl() -> None:
-    """Wire the pipeline and run an interactive text REPL."""
-    from pathlib import Path
-
-    from atlas.composer import ResponseComposer
-    from atlas.config import load_app_aliases, load_config
-    from atlas.nlu.rules import RulesRouter
-    from atlas.os_adapter.windows import WindowsOSAdapter
-    from atlas.tools.apps import make_open_app_handler
-    from atlas.tools.registry import ToolRegistry
-    from atlas.tts.fallback import FallbackTTS
-    from atlas.tts.piper import PiperTextToSpeech
-    from atlas.tts.sapi import SAPITextToSpeech
+    from atlas.safety.execution import CommandExecutor
+    from atlas.text import ConsoleInput, run_text_session
 
     config = load_config()
-    tts_config = config.get("tts", {})
-
-    # Try Piper, fallback to SAPI
-    sapi = SAPITextToSpeech(rate=tts_config.get("rate", 1.0))
-    # Fake paths so it falls back to SAPI immediately if missing (which it is)
+    composer = build_composer(config)
+    registry, gate = build_command_runtime(config, WindowsOSAdapter())
     try:
-        piper = PiperTextToSpeech(Path("models/piper.onnx"), Path("models/piper.json"))
-        tts = FallbackTTS(primary=piper, fallback=sapi)
-    except Exception:
-        # If piper init fails (missing model), just use SAPI as primary fallback
-        tts = FallbackTTS(primary=sapi, fallback=sapi)
-
-    composer = ResponseComposer(tts=tts, enabled=tts_config.get("enabled", True))
-
-    aliases = load_app_aliases()
-    router = RulesRouter(app_aliases=aliases)
-
-    adapter = WindowsOSAdapter()
-    registry = ToolRegistry()
-    registry.register("open_app", make_open_app_handler(adapter))
-
-    print(f"ATLAS v{__version__} — text mode. Type 'quit' to exit.\n")
-    while True:
-        try:
-            utterance = input("atlas> ")
-        except (EOFError, KeyboardInterrupt):
-            print("\nGoodbye.")
-            break
-
-        utterance = utterance.strip()
-        if not utterance:
-            continue
-        if utterance.lower() in ("quit", "exit"):
-            print("Goodbye.")
-            break
-
-        intent = router.route(utterance)
-        if intent is None:
-            print("I'm not sure what you mean. Try 'open <app name>'.")
-            continue
-
-        result = registry.execute(intent)
-        print(result.say)
-        composer.handle_result(result)
+        print(f"ATLAS v{__version__} — text mode. Type 'quit' to exit.\n")
+        run_text_session(
+            RulesRouter(load_app_aliases()),
+            CommandExecutor(registry, gate),
+            composer,
+            ConsoleInput().read,
+        )
+    finally:
+        gate.close()
 
 
 def _run_voice() -> None:
-    """Wire and run the push-to-talk voice loop."""
-    import logging
-
-    logging.basicConfig(level=logging.INFO)
-
-    from pathlib import Path
-
     from atlas.app import AtlasApp
     from atlas.audio.ptt import PushToTalkSource
-    from atlas.composer import ResponseComposer
-    from atlas.config import load_app_aliases, load_config
-    from atlas.nlu.rules import RulesRouter
-    from atlas.os_adapter.windows import WindowsOSAdapter
     from atlas.stt.faster_whisper import FasterWhisperSTT
-    from atlas.tools.apps import make_open_app_handler
-    from atlas.tools.registry import ToolRegistry
-    from atlas.tts.fallback import FallbackTTS
-    from atlas.tts.piper import PiperTextToSpeech
-    from atlas.tts.sapi import SAPITextToSpeech
-
-    config = load_config()
-    tts_config = config.get("tts", {})
-
-    sapi = SAPITextToSpeech(rate=tts_config.get("rate", 1.0))
-    try:
-        piper = PiperTextToSpeech(Path("models/piper.onnx"), Path("models/piper.json"))
-        tts = FallbackTTS(primary=piper, fallback=sapi)
-    except Exception:
-        tts = FallbackTTS(primary=sapi, fallback=sapi)
-
-    composer = ResponseComposer(tts=tts, enabled=tts_config.get("enabled", True))
-
-    aliases = load_app_aliases()
-    router = RulesRouter(app_aliases=aliases)
-
-    # Hints from aliases
-    hints = list(aliases.keys())
-
-    adapter = WindowsOSAdapter()
-    registry = ToolRegistry()
-    registry.register("open_app", make_open_app_handler(adapter))
-
     from atlas.telemetry import JSONTelemetrySink
 
-    # Voice specific components
-    source = PushToTalkSource(hotkey=config.get("hotkey", "ctrl+space"))
+    config = load_config()
+    aliases = load_app_aliases()
+    composer = build_composer(config)
+    source = PushToTalkSource(
+        hotkey=config.get("hotkeys", {}).get("push_to_talk", "ctrl+alt+space")
+    )
+    stt_config = config.get("stt", {})
     stt = FasterWhisperSTT(
-        model_size=config.get("stt", {}).get("model", "base.en"), device="cpu", compute_type="int8"
+        model_size=stt_config.get("model", "base.en"),
+        device=stt_config.get("device", "cpu"),
+        compute_type=stt_config.get("compute_type", "int8"),
     )
-    telemetry = JSONTelemetrySink(log_path=Path("logs/performance.jsonl"))
-
-    app = AtlasApp(
-        audio_source=source,
-        stt=stt,
-        router=router,
-        registry=registry,
-        composer=composer,
-        telemetry=telemetry,
-        vocabulary_hint=hints,
-    )
-    app.run_loop()
+    registry, gate = build_command_runtime(config, WindowsOSAdapter())
+    try:
+        AtlasApp(
+            source,
+            stt,
+            RulesRouter(aliases),
+            registry,
+            composer,
+            JSONTelemetrySink(Path("logs/performance.jsonl")),
+            vocabulary_hint=list(aliases),
+            safety_gate=gate,
+        ).run_loop()
+    finally:
+        gate.close()
 
 
 def _run_hands_free() -> None:
-    """Wire and run the continuous hands-free voice loop (Slice 4)."""
-    import logging
     import queue
-    from pathlib import Path
+    import time
     from typing import Any
 
     import sounddevice as sd
@@ -178,117 +91,97 @@ def _run_hands_free() -> None:
     from atlas.audio.ring_buffer import AudioRingBuffer
     from atlas.audio.vad import EndpointDetector, EnergyVAD
     from atlas.audio.wake import KeywordWakeDetector
-    from atlas.composer import ResponseComposer
-    from atlas.config import load_app_aliases, load_config
     from atlas.hands_free import HandsFreeCoordinator
-    from atlas.nlu.rules import RulesRouter
-    from atlas.os_adapter.windows import WindowsOSAdapter
     from atlas.state import StateMachine
     from atlas.stt.faster_whisper import FasterWhisperSTT
     from atlas.telemetry import JSONTelemetrySink
-    from atlas.tools.apps import make_open_app_handler
-    from atlas.tools.registry import ToolRegistry
-    from atlas.tts.fallback import FallbackTTS
-    from atlas.tts.piper import PiperTextToSpeech
-    from atlas.tts.sapi import SAPITextToSpeech
 
-    logging.basicConfig(level=logging.INFO)
     logger = logging.getLogger(__name__)
-
     config = load_config()
-    tts_config = config.get("tts", {})
-
-    sapi = SAPITextToSpeech(rate=tts_config.get("rate", 1.0))
-    try:
-        piper = PiperTextToSpeech(Path("models/piper.onnx"), Path("models/piper.json"))
-        tts = FallbackTTS(primary=piper, fallback=sapi)
-    except Exception:
-        tts = FallbackTTS(primary=sapi, fallback=sapi)
-
-    composer = ResponseComposer(tts=tts, enabled=tts_config.get("enabled", True))
-    sink = SoundDeviceAudioSink(output_device=config.get("audio", {}).get("output_device"))
-
     aliases = load_app_aliases()
-    router = RulesRouter(app_aliases=aliases)
-    hints = list(aliases.keys())
-
-    adapter = WindowsOSAdapter()
-    registry = ToolRegistry()
-    registry.register("open_app", make_open_app_handler(adapter))
-
+    composer = build_composer(config)
+    audio = config.get("audio", {})
+    input_device = audio.get("input_device")
+    output_device = audio.get("output_device")
+    input_device = None if input_device == "default" else input_device
+    output_device = None if output_device == "default" else output_device
+    stt_config = config.get("stt", {})
     stt = FasterWhisperSTT(
-        model_size=config.get("stt", {}).get("model", "base.en"),
-        device="cpu",
-        compute_type="int8",
+        model_size=stt_config.get("model", "base.en"),
+        device=stt_config.get("device", "cpu"),
+        compute_type=stt_config.get("compute_type", "int8"),
     )
-    telemetry = JSONTelemetrySink(log_path=Path("logs/performance.jsonl"))
-
-    state_machine = StateMachine()
+    state = StateMachine()
     vad = EnergyVAD()
-    wake_detector = KeywordWakeDetector(stt=stt, keyword="atlas", vad=vad)
-    ring_buffer = AudioRingBuffer(capacity_seconds=2.0)
-    endpoint_detector = EndpointDetector(vad=vad, silence_timeout_s=0.7, max_duration_s=8.0)
-
+    registry, gate = build_command_runtime(config, WindowsOSAdapter())
     coordinator = HandsFreeCoordinator(
-        state_machine=state_machine,
-        wake_detector=wake_detector,
-        ring_buffer=ring_buffer,
-        endpoint_detector=endpoint_detector,
-        stt=stt,
-        router=router,
-        registry=registry,
-        composer=composer,
-        sink=sink,
-        telemetry=telemetry,
-        preroll_s=0.5,
-        vocabulary_hint=hints,
+        state,
+        KeywordWakeDetector(stt, keyword="atlas", vad=vad),
+        AudioRingBuffer(capacity_seconds=2),
+        EndpointDetector(vad, silence_timeout_s=0.7, max_duration_s=8),
+        stt,
+        RulesRouter(aliases),
+        registry,
+        composer,
+        SoundDeviceAudioSink(output_device),
+        JSONTelemetrySink(Path("logs/performance.jsonl")),
+        safety_gate=gate,
+        preroll_s=2,
+        vocabulary_hint=list(aliases),
     )
+    # Bound capture memory; timestamps prevent audio queued during a prompt from authorizing it.
+    frames_queue: queue.Queue[tuple[float, bytes]] = queue.Queue(maxsize=100)
 
-    q: queue.Queue[bytes] = queue.Queue()
-
-    def _audio_callback(indata: Any, frames: int, time_info: Any, status: Any) -> None:
+    def callback(indata: Any, frames: int, time_info: Any, status: Any) -> None:
         if status:
             logger.warning("Audio input status: %s", status)
-        q.put(bytes(indata))
+        item = (time.monotonic(), bytes(indata))
+        try:
+            frames_queue.put_nowait(item)
+        except queue.Full:
+            with suppress(queue.Empty):
+                frames_queue.get_nowait()
+            frames_queue.put_nowait(item)
 
-    stream = sd.InputStream(
-        samplerate=16000,
-        channels=1,
-        dtype="int16",
-        blocksize=320,
-        device=config.get("audio", {}).get("input_device"),
-        callback=_audio_callback,
-    )
-
-    print("ATLAS hands-free loop active. Say 'Atlas ...' (Press Ctrl+C to stop).\n")
+    print("ATLAS hands-free loop active. Say 'Atlas ...' (Ctrl+C to stop).\n")
     try:
-        with stream:
+        with sd.InputStream(
+            samplerate=16000,
+            channels=1,
+            dtype="int16",
+            blocksize=320,
+            device=input_device,
+            callback=callback,
+        ):
             while True:
-                frame = q.get()
-                coordinator.process_frame(frame)
+                try:
+                    captured_at, frame = frames_queue.get(timeout=0.1)
+                except queue.Empty:
+                    coordinator.poll_confirmation_timeout()
+                    continue
+                coordinator.process_frame(frame, captured_at=captured_at)
     except KeyboardInterrupt:
         print("\nHands-free loop stopped. Goodbye.")
+    finally:
+        gate.close()
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Main CLI execution handler."""
-    parser = build_parser()
-    args = parser.parse_args(argv)
-
-    if args.hands_free:
-        _run_hands_free()
-        return 0
-
-    if args.voice:
-        _run_voice()
-        return 0
-
-    if args.repl:
-        _run_repl()
-        return 0
-
-    # Default behavior — just confirm the install works.
-    print(f"ATLAS v{__version__} — ready. Use --help for available options.")
+    args = build_parser().parse_args(argv)
+    logging.basicConfig(level=logging.INFO)
+    try:
+        if args.hands_free:
+            _run_hands_free()
+        elif args.voice:
+            _run_voice()
+        elif args.repl:
+            _run_repl()
+        else:
+            print(f"ATLAS v{__version__} — ready. Use --help for available options.")
+    except Exception as exc:
+        logging.getLogger(__name__).error("ATLAS could not start: %s", exc)
+        print("ATLAS could not start. Check configuration and installed voice dependencies.")
+        return 1
     return 0
 
 
